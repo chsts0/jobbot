@@ -18,6 +18,10 @@ HEADERS = {
 MAX_PAGES = 5  # по 20 постов — не больше 100 за проход на канал
 
 
+class ChannelTemporaryError(Exception):
+    """Temporary HTTP/network/preview error; retry later without disabling."""
+
+
 class ChannelUnavailable(Exception):
     """Канал закрыт, это чат, а не канал, или у него выключен веб-просмотр."""
 
@@ -47,7 +51,7 @@ def parse_page(html: str) -> tuple[list[Post], bool]:
         for br in text_node.find_all("br"):
             br.replace_with("\n")
         text = text_node.get_text().strip()
-        links = [a["href"] for a in text_node.find_all("a", href=True)]
+        links = [f'{a.get_text(" ", strip=True)}: {a["href"]}' for a in text_node.find_all("a", href=True)]
         t = node.select_one("time[datetime]")
         try:
             date = datetime.fromisoformat(t["datetime"]) if t else datetime.now(timezone.utc)
@@ -68,8 +72,10 @@ class WebReader:
         if self.session is None:
             self.session = aiohttp.ClientSession(headers=HEADERS, timeout=aiohttp.ClientTimeout(total=30))
         async with self.session.get(url, allow_redirects=True) as r:
-            if r.status >= 400:
+            if r.status in (404, 410):
                 raise ChannelUnavailable(f"HTTP {r.status}")
+            if r.status >= 400:
+                raise ChannelTemporaryError(f"HTTP {r.status}")
             return await r.text()
 
     async def fetch_new(self, username: str, last_id: int, backfill_hours: int) -> tuple[list[Post], int]:
@@ -83,7 +89,7 @@ class WebReader:
         for _ in range(MAX_PAGES):
             posts, ok = parse_page(await self._get(url))
             if not ok:
-                raise ChannelUnavailable("нет веб-просмотра (скорее всего это чат, а не канал)")
+                raise ChannelTemporaryError("нет веб-просмотра; повторим позже")
             if not posts:
                 break
             max_seen = max(max_seen, posts[-1].id)

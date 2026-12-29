@@ -11,6 +11,11 @@ EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 URL_RE = re.compile(r"https?://[^\s)>\]]+", re.I)
 
 # Служебные ники, которым писать бессмысленно
+TARGET_ROLE_RE = re.compile(r"(?:product\s+designer|продуктов\w*\s+дизайнер|(?:ux|ui)\s*[/&-]\s*(?:ui|ux)|(?:ux|ui)\s*[- ]?дизайнер|(?:ux|ui)\s+designer|в[еэ]б[- ]?дизайнер|web\s*[- ]?designer)", re.I)
+CONTACT_CUE_RE = re.compile(r"отклик|контакт|пишите|писать|напишите|написать|присылайте|отправляйте|связ[ьиь]|резюме|телеграм|\btg\b|\bdm\b|apply|send\s+(?:your\s+)?(?:cv|resume|portfolio)|recruiter|contact|reach\s+out", re.I)
+PROMO_CUE_RE = re.compile(r"реклам|админ|разместить\s+(?:ваканси|резюме)|публикаци|подпиш|наш\s+канал|предложить\s+новост|advertis|post\s+(?:a\s+)?job|subscribe|our\s+channel", re.I)
+SOFT_STOP_TOKENS = {"ozon", "моушн", "motion", r"\b3d\b"}
+
 IGNORED_USERNAMES = {"joinchat", "addlist", "share", "proxy", "gmail", "yandex", "mail"}
 
 
@@ -30,7 +35,7 @@ class Contacts:
 
     @property
     def primary_tg(self) -> str | None:
-        """Первый живой человек. Боты (…bot) не подходят — отклик через бота делается руками."""
+        """Первый явный контакт из текста. Боты (…bot) не подходят — отклик через бота делается руками."""
         for name in self.telegram:
             if not name.lower().endswith("bot"):
                 return name
@@ -48,9 +53,10 @@ class VacancyFilter:
     def check(self, text: str) -> Verdict:
         if not text or len(text) < 60:
             return Verdict(False, reason="слишком короткий")
+        target = bool(TARGET_ROLE_RE.search("\n".join(text.splitlines()[:5])))
         for rx in self.stop:
             m = rx.search(text)
-            if m:
+            if m and not (target and rx.pattern in SOFT_STOP_TOKENS):
                 return Verdict(False, reason=f"стоп-слово: {m.group(0)}")
         if not any(rx.search(text) for rx in self.must):
             return Verdict(False, reason="нет ключевых слов")
@@ -60,6 +66,8 @@ class VacancyFilter:
             if m:
                 score += w
                 hits.append(f"+{w} {m.group(0).lower()}")
+        if target:
+            score = max(3, score)
         for rx, w in self.minus:
             m = rx.search(text)
             if m:
@@ -69,18 +77,20 @@ class VacancyFilter:
 
 
 def extract_contacts(text: str, own_username: str | None = None,
-                     entity_urls: list[str] | None = None) -> Contacts:
+                     entity_urls: list[str] | None = None,
+                     excluded_usernames: list[str] | None = None) -> Contacts:
     """Достаёт @ники, ссылки t.me, почты и прочие ссылки из поста.
 
     entity_urls — ссылки, спрятанные под текстом (MessageEntityTextUrl), их тоже проверяем.
     """
     own = (own_username or "").lower()
+    excluded = {name.lower().lstrip("@") for name in (excluded_usernames or [])}
     blob = text + "\n" + "\n".join(entity_urls or [])
     tg: list[str] = []
 
     def add(name: str) -> None:
         low = name.lower()
-        if low == own or low in IGNORED_USERNAMES or low in (x.lower() for x in tg):
+        if low == own or low in excluded or low in IGNORED_USERNAMES or low in (x.lower() for x in tg):
             return
         tg.append(name)
 
@@ -89,14 +99,28 @@ def extract_contacts(text: str, own_username: str | None = None,
         e = m.group(0).rstrip(".")
         if e not in emails:
             emails.append(e)
-    email_spans = [m.span() for m in EMAIL_RE.finditer(blob)]
 
-    for m in TME_RE.finditer(blob):
-        add(m.group(1))
-    for m in USERNAME_RE.finditer(blob):
-        if any(s <= m.start() < e for s, e in email_spans):
+    # Only explicit applicant-facing contact lines, never an arbitrary mention or link.
+    # An anchor's text is retained by the public channel reader for hidden "Apply" URLs.
+    lines = text.splitlines() + (entity_urls or [])
+    previous_cue = False
+    for line in lines:
+        if PROMO_CUE_RE.search(line):
+            previous_cue = False
             continue
-        add(m.group(1))
+        cue = bool(CONTACT_CUE_RE.search(line))
+        if cue or previous_cue:
+            for m in TME_RE.finditer(line):
+                add(m.group(1))
+            spans = [m.span() for m in EMAIL_RE.finditer(line)]
+            for m in USERNAME_RE.finditer(line):
+                if not any(s <= m.start() < e for s, e in spans):
+                    add(m.group(1))
+        previous_cue = cue and not (TME_RE.search(line) or USERNAME_RE.search(line))
+    # A multi-vacancy roundup or ambiguous two personal contacts is unsafe to route.
+    people = [name for name in tg if not name.lower().endswith("bot")]
+    if len(people) > 1:
+        tg = [name for name in tg if name.lower().endswith("bot")]
 
     urls = []
     for m in URL_RE.finditer(blob):

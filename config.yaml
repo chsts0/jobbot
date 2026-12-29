@@ -66,8 +66,9 @@ keywords:
     'junior|джун|стаж[её]р|intern': 1
     'офис в москве|только офис|office only|onsite only': 2
 
-# Каналы (публичные, по @имени). Проверены 23.09.2026: живые, с веб-просмотром t.me/s/…,
-# и в них регулярно бывают дизайнерские вакансии. Регион — просто пометка в карточке.
+# Каналы (публичные, по @имени). Регион — пометка в карточке.
+# Проверка 29.12.2026: verified_live_channels ниже — только подтверждённые публичные ленты.
+# Остальные существующие источники не считаем удалёнными без проверки; повторяем временные ошибки.
 channels:
   design:
     - Visionisland
@@ -99,11 +100,11 @@ channels:
     - vsedizaineri
     - ux_jobs
     - bbe_jobs
+    - vakansiidesign
   product:
     - product_jobs
     - productjobgo
     - hireproproduct
-    - hh_vacancy_product_project
     - it_vakansii_jobs
     - workasap
     - huggabletalents
@@ -123,6 +124,8 @@ channels:
     - remote_w0rk
     - frilans_na_legke
     - proffreelancee
+    - freeworkfeed
+    - work_looking
   abroad:
     - young_relocate
     - remote_jobs_relocate
@@ -145,3 +148,55 @@ channels:
     - gamedevjobs
     - rabota_v_gamedeve
     - forgamedev
+
+# Публичная история подтверждена 29.12.2026. Разовое восстановление ранее автоотключённых источников.
+verified_live_channels:
+  - zakaz_design
+  - design_vacancy
+  - design_careers
+  - designwork_vacansii
+  - junior_designers
+  - webdesign_jobs
+  - takoyfreelance
+  - uiux_jobs_resumes
+  - design_jobs_uxui
+  - workindesign
+  - designer_ru
+  - uxwork
+  - cgfreelance
+  - designer_ru_work
+  - designer_work
+  - designodromo
+  - designhunters
+  - dsgnworkers
+  - vsedizaineri
+  - product_jobs
+  - hireproproduct
+  - it_vakansii_jobs
+  - workasap
+  - huggabletalents
+  - theblueprintcareer
+  - vacanciesrus
+  - jobs_juniors_remote
+  - Koteyka_Freelancer
+  - itfreelancers
+  - workk_on
+  - webfrl
+  - frilancekomfort
+  - young_relocate
+  - zarubezhom_jobs
+  - brain_drain_ru
+  - montenegro_it_jobs
+  - jobs_inarmenia
+  - workitkz
+  - devkz_jobs
+  - jobkz_1
+  - it_jobs_kz
+  - job_web3
+  - cryptoheadhunter
+  - gamedevjobs
+  - rabota_v_gamedeve
+  - forgamedev
+  - vakansiidesign
+  - freeworkfeed
+  - work_looking

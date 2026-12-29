@@ -78,7 +78,7 @@ class DB:
         self.conn.commit()
 
     # ── каналы ────────────────────────────────────────────
-    def sync_channels(self, channels: dict[str, list[str]]) -> None:
+    def sync_channels(self, channels: dict[str, list[str]], verified_live: list[str] | None = None) -> None:
         """Каналы из config.yaml включены, остальные (кроме добавленных вручную) — выключены."""
         names_all = []
         for region, names in channels.items():
@@ -92,6 +92,16 @@ class DB:
             marks = ",".join("?" * len(names_all))
             self.conn.execute(f"UPDATE channels SET enabled=0 WHERE manual=0 AND lower(username) NOT IN ({marks})",
                               names_all)
+        # One-time recovery of old auto-disabled sources whose public history was checked in this release.
+        # Manual removals now have manual=1 and error=NULL. Old removals with no error remain disabled.
+        if self.get_flag("channel_recovery_2026_12_29") != "1":
+            recovery = {name.lower() for name in (verified_live or [])} & set(names_all)
+            for name in recovery:
+                self.conn.execute(
+                    "UPDATE channels SET enabled=1, error=NULL, last_id=0 WHERE lower(username)=? AND manual=0 AND enabled=0 "
+                    "AND error LIKE 'недоступен:%'", (name,))
+            if recovery:
+                self.set_flag("channel_recovery_2026_12_29", "1")
         self.conn.commit()
 
     def add_channel(self, username: str, region: str) -> None:
@@ -102,7 +112,7 @@ class DB:
         self.conn.commit()
 
     def disable_channel(self, username: str) -> bool:
-        cur = self.conn.execute("UPDATE channels SET enabled=0 WHERE lower(username)=lower(?)",
+        cur = self.conn.execute("UPDATE channels SET enabled=0, manual=1, error=NULL WHERE lower(username)=lower(?)",
                                 (username.lstrip("@"),))
         self.conn.commit()
         return cur.rowcount > 0

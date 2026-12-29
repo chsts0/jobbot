@@ -22,7 +22,7 @@ from .config import Config
 from .db import DB, Vacancy
 from .filters import VacancyFilter, detect_lang, extract_contacts, fingerprint
 from .letters import LetterWriter
-from .webreader import ChannelUnavailable, WebReader
+from .webreader import ChannelTemporaryError, ChannelUnavailable, WebReader
 
 log = logging.getLogger(__name__)
 
@@ -47,13 +47,14 @@ class JobBot:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.db = DB(cfg.data_dir / "jobbot.sqlite3")
-        self.db.sync_channels(cfg.channels)
+        self.db.sync_channels(cfg.channels, cfg.verified_live_channels)
         self.filter = VacancyFilter(cfg.keywords)
         self.writer = LetterWriter(cfg)
         # Лёгкий режим: нет ключей my.telegram.org → читаем каналы через веб, письма отправляешь ты сам по ссылке
         self.lite = not (cfg.api_id and cfg.api_hash and cfg.session_string)
         self.client = None if self.lite else TelegramClient(StringSession(cfg.session_string), cfg.api_id, cfg.api_hash)
         self.web = WebReader() if self.lite else None
+        self.scan_counts = {"read": 0, "temporary_errors": 0, "posts": 0, "filtered": 0, "no_direct": 0, "duplicate": 0}
         self.prefill_ok = True  # влезает ли письмо в ссылку-кнопку
         self.bot = Bot(cfg.bot_token, default=DefaultBotProperties(parse_mode="HTML"))
         self.dp = Dispatcher()
@@ -185,6 +186,7 @@ class JobBot:
 
     async def scan_all(self) -> int:
         found = 0
+        self.scan_counts = {"read": 0, "temporary_errors": 0, "posts": 0, "filtered": 0, "no_direct": 0, "duplicate": 0}
         for ch in self.db.active_channels():
             try:
                 found += await self.scan_channel(ch["username"], ch["region"], ch["last_id"])
@@ -194,9 +196,11 @@ class JobBot:
                     break
                 await asyncio.sleep(e.seconds + 5)
             except Exception as e:
+                self.scan_counts["temporary_errors"] += 1
                 log.warning("Ошибка в канале %s: %s", ch["username"], e.__class__.__name__)
                 self.db.set_channel_error(ch["username"], repr(e))
             await asyncio.sleep(1)  # бережём аккаунт
+        log.info("Статистика прохода: %s, карточек=%s", self.scan_counts, found)
         return found
 
     async def _entity(self, username: str):
@@ -231,6 +235,7 @@ class JobBot:
         if not msgs:
             return 0
 
+        self.scan_counts["read"] += 1
         found = 0
         is_group = bool(getattr(entity, "megagroup", False))
         for m in sorted(msgs, key=lambda x: x.id):
@@ -246,6 +251,11 @@ class JobBot:
             self.db.set_channel_error(username, f"недоступен: {e}", disable=True)
             log.warning("Канал @%s недоступен (%s), выключаю", username, e)
             return 0
+        except ChannelTemporaryError as e:
+            self.db.set_channel_error(username, f"временно: {e}")
+            self.scan_counts["temporary_errors"] += 1
+            return 0
+        self.scan_counts["read"] += 1
         found = 0
         for p in posts:
             if await self.process_post(username, region, p.id, p.text, p.links):
@@ -273,19 +283,24 @@ class JobBot:
 
     async def process_post(self, username: str, region: str, msg_id: int, text: str,
                            hidden_urls: list[str], sender_lookup=None) -> bool:
+        self.scan_counts["posts"] += 1
         verdict = self.filter.check(text)
         if not verdict.ok or verdict.score < self.cfg.min_score:
+            self.scan_counts["filtered"] += 1
             return False
         fp = fingerprint(text)
         if self.db.seen(fp):
+            self.scan_counts["duplicate"] += 1
             return False
 
-        contacts = extract_contacts(text, own_username=username, entity_urls=hidden_urls)
+        contacts = extract_contacts(text, own_username=username, entity_urls=hidden_urls,
+                                    excluded_usernames=[ch["username"] for ch in self.db.all_channels()])
         if sender_lookup and not contacts.primary_tg:
             name = await sender_lookup()
             if name:
                 contacts.telegram.append(name)
         if self.cfg.only_direct and not contacts.primary_tg:
+            self.scan_counts["no_direct"] += 1
             return False  # нельзя написать человеку в Telegram напрямую — не присылаем
 
         lang = detect_lang(text)

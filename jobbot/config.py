@@ -92,6 +92,10 @@ class Config:
         return self.raw.get("keywords") or {}
 
     @property
+    def verified_live_channels(self) -> list[str]:
+        return self.raw.get("verified_live_channels") or []
+
+    @property
     def channels(self) -> dict[str, list[str]]:
         return self.raw.get("channels") or {}
 
